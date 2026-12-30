@@ -430,9 +430,11 @@ def prepare_anygrasp_runtime(
     detect_root = RUNTIME_ROOT / "grasp_detection"
     track_root = RUNTIME_ROOT / "grasp_tracking"
     _ensure_symlink(_binary_path("gsnet"), detect_root / "gsnet.so")
-    _ensure_symlink(_binary_path("lib_cxx"), detect_root / "lib_cxx.so")
     _ensure_symlink(_binary_path("tracker"), track_root / "tracker.so")
-    _ensure_symlink(_binary_path("lib_cxx"), track_root / "lib_cxx.so")
+    # The SDK has no lib_cxx since July 2026
+    if (VENDOR_ROOT / "license_registration" / "lib_cxx_versions").is_dir():
+        _ensure_symlink(_binary_path("lib_cxx"), detect_root / "lib_cxx.so")
+        _ensure_symlink(_binary_path("lib_cxx"), track_root / "lib_cxx.so")
 
     _extract_license(license_zip, detect_root / "license")
     _extract_license(license_zip, track_root / "license")

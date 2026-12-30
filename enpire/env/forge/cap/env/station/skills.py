@@ -15,7 +15,7 @@ def set_constants(env: Any) -> None:
     leave room for the part of the fingers below it.
     """
     from enpire.env.forge.cap import config
-    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_anygrasp, segmentation
+    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_3d_bb, grasp_anygrasp, segmentation
 
     grippers = env._grippers.values()
     lowest = config.TABLE_SURFACE_Z_M + max(float(jaws["fingertip"]) for jaws in grippers) + 0.002
@@ -24,6 +24,9 @@ def set_constants(env: Any) -> None:
     grasp_2d._TWO_D_GRASP_WIDTH_M = widest
     grasp_anygrasp.ANYGRASP_MIN_PLANNER_Z_M = lowest
     grasp_anygrasp.GRIPPER_DEFAULT_WIDTH_M = widest
+    # Points further from the camera are left out. The fixed camera of YAM is closer than 1.5 m
+    grasp_anygrasp.ANYGRASP_MAX_DEPTH_M = 5.0
+    grasp_2d._ANYGRASP_Z_RANGE = grasp_3d_bb._ANYGRASP_Z_RANGE = (1e-6, 5.0)
     segmentation._CAMERA_NAMES = tuple(env._cameras)
 
 

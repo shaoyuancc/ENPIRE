@@ -101,6 +101,51 @@ class PlanVizResponse(PlanResponse):
     grasp_thumbnail_jpeg_base64: list[str] | None = None
 
 
+class SteeredDetector:
+    """The detector of the SDK since July 2026, called like the one before it.
+
+    - ``lims`` becomes a mask of the points inside. The new SDK takes grasps on these points
+      and no longer its own guess of what is an object, so ``apply_object_mask`` has no effect.
+    - ``top_down_grasp`` meant an approach along the view of the camera. The new SDK asks for an
+      angle: that of ``vertical_threshold`` in sample_grasp_pose_anygrasp, 0.8 or 37 degrees.
+    """
+
+    def __init__(self, cfg: SimpleNamespace):
+        from gsnet import create_detector
+
+        self.detector = create_detector(cfg)
+        if self.detector is None:
+            raise RuntimeError("The AnyGrasp SDK rejected the license: is it for this machine?")
+        self.steering: dict[str, Any] = {}
+        if cfg.top_down_grasp:
+            self.steering = {
+                "approach_steering": [0.0, 0.0, 1.0],
+                "approach_thresh": float(np.arccos(0.8)),
+            }
+
+    def get_grasp(
+        self,
+        points: np.ndarray,
+        colors: np.ndarray,
+        *,
+        lims: list[float],
+        apply_object_mask: bool,
+        dense_grasp: bool,
+        collision_detection: bool,
+    ) -> tuple[Any | None, None]:
+        low, high = np.reshape(lims, (3, 2)).T
+        inside = ((points >= low) & (points <= high)).all(axis=1)
+        if not inside.any():  # An empty mask would mean all points
+            return None, None
+        options = {
+            "region_steering": inside,
+            "dense_grasp": dense_grasp,
+            "collision_detection": collision_detection,
+            **self.steering,
+        }
+        return self.detector.get_grasp(points, options), None
+
+
 def _normalize_object_input_mode(value: str | None) -> str:
     mode = str(value or "segmented_object_cloud").strip().lower()
     aliases = {
@@ -596,7 +641,7 @@ def main() -> None:
     runtime = prepare_anygrasp_runtime(license_zip=args.license_zip)
     configure_anygrasp_imports(runtime)
 
-    from gsnet import AnyGrasp
+    import gsnet
 
     cfg = SimpleNamespace(
         checkpoint_path=args.checkpoint_path,
@@ -607,8 +652,11 @@ def main() -> None:
     )
 
     logger.info('Loading AnyGrasp detection runtime...')
-    _ANYGRASP = AnyGrasp(cfg)
-    _ANYGRASP.load_net()
+    if hasattr(gsnet, 'create_detector'):
+        _ANYGRASP = SteeredDetector(cfg)
+    else:
+        _ANYGRASP = gsnet.AnyGrasp(cfg)
+        _ANYGRASP.load_net()
     _CHECKPOINT_PATH = args.checkpoint_path
     _TOP_DOWN_GRASP = bool(args.top_down_grasp)
 

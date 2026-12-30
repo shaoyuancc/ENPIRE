@@ -37,6 +37,8 @@ from enpire.env.forge.cap.config import (
 logger = logging.getLogger(__name__)
 
 ANYGRASP_WORKSPACE_MARGIN_M = 0.02
+# Points further from the camera are left out
+ANYGRASP_MAX_DEPTH_M = 1.5
 ANYGRASP_PLAN_TIMEOUT_S = float(os.environ.get("ANYGRASP_PLAN_TIMEOUT_S", "300"))
 # AnyGrasp vendor gripper frame (from plot_gripper_pro_max):
 #   +X = approach/depth
@@ -390,7 +392,7 @@ class SampleGraspPoseAnyGraspTool(Tool):
             "cam_K_base64": _np_to_b64(K),
             "segmap_base64": _np_to_b64(segmap),
             "segmap_id": 1,
-            "z_range": [1e-6, 1.5],
+            "z_range": [1e-6, ANYGRASP_MAX_DEPTH_M],
             "max_grasps": max_grasps,
             "workspace_margin": ANYGRASP_WORKSPACE_MARGIN_M,
             "object_input_mode": object_input_mode,

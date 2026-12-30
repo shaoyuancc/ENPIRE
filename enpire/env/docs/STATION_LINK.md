@@ -95,10 +95,12 @@ All of [`SKILL_LIBRARY.md`](SKILL_LIBRARY.md), and the published skills, example
 - `set_gripper` reports `stall_held` if something between the jaws stopped them.
 - `segment_object` and `segment_all_objects` ask SAM3 on port 6767. If the station
   shows the exact state to policies, they get exact masks instead.
+- `sample_grasp_pose_anygrasp` asks the AnyGrasp server on port 8122. It proposes only
+  grasps along the view of the camera, up to 37 degrees off, because the server runs with
+  its published default `--top-down-grasp`. From a tilted camera these are not vertical.
 
 | Not available | Why |
 |---|---|
-| `sample_grasp_pose_anygrasp` | needs a licensed server; use `sample_grasp_pose_2d` or `sample_grasp_pose_3d_bb` |
 | `detect_object`, `detect_objects_oneshot`, `list_detections`, `end_detection` | need BundleSDF and its weights, which are not in the public code |
 | `vlm_query` | needs a key for the model |
 | `cap/run_agent.py` | not connected to a station |

@@ -25,7 +25,7 @@ pytest.importorskip("cv2")
 
 @pytest.fixture
 def link(monkeypatch):
-    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_anygrasp, segmentation
+    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_3d_bb, grasp_anygrasp, segmentation
 
     monkeypatch.setitem(sys.modules, "station_link", fake)
     monkeypatch.setattr(fake.Station, "episodes", [])
@@ -37,6 +37,9 @@ def link(monkeypatch):
         (grasp_2d, "_TWO_D_GRASP_WIDTH_M"),
         (grasp_anygrasp, "ANYGRASP_MIN_PLANNER_Z_M"),
         (grasp_anygrasp, "GRIPPER_DEFAULT_WIDTH_M"),
+        (grasp_anygrasp, "ANYGRASP_MAX_DEPTH_M"),
+        (grasp_2d, "_ANYGRASP_Z_RANGE"),
+        (grasp_3d_bb, "_ANYGRASP_Z_RANGE"),
         (segmentation, "_CAMERA_NAMES"),
     ):
         monkeypatch.setattr(module, name, getattr(module, name))
@@ -83,6 +86,15 @@ def test_environment_carries_any_list_of_parts(link, monkeypatch) -> None:
     np.testing.assert_allclose(after["arm"]["joints"], fake.HOME)
     assert environment.carrier("hand") == "arm" and environment.carrier("lift") is None
     assert environment.verify().score == 0.5
+
+
+def test_grasp_tools_see_what_a_far_camera_sees(env) -> None:
+    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_3d_bb, grasp_anygrasp
+    from enpire.env.forge.cap.env.station.skills import set_constants
+
+    set_constants(env)
+    ranges = grasp_2d._ANYGRASP_Z_RANGE, grasp_3d_bb._ANYGRASP_Z_RANGE
+    assert min(far for _, far in ranges) >= 3 and grasp_anygrasp.ANYGRASP_MAX_DEPTH_M >= 3
 
 
 def test_script_functions_say_what_they_need(link, monkeypatch) -> None:
