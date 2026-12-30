@@ -41,10 +41,6 @@ def make_namespace(env: Any, vlm_backend: str = "gemini", cfg: Any = None) -> di
         """The task in words, its length and the time now. After verify also the result."""
         return env.task_info()
 
-    def get_station_observation() -> dict[str, Any]:
-        """Everything that the station shows to policies in this experiment, without images."""
-        return env.get_station_observation()
-
     def learn_skill(skill_name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Let a policy steer the hands with camera images, and record it for the learner.
 
@@ -64,6 +60,5 @@ def make_namespace(env: Any, vlm_backend: str = "gemini", cfg: Any = None) -> di
         learn_skill=learn_skill,
         go_home_fast=go_home_fast,
         get_task_info=get_task_info,
-        get_station_observation=get_station_observation,
     )
     return namespace

@@ -44,7 +44,7 @@ def _run(args: argparse.Namespace) -> int:
             debug_ui=args.debug_ui,
             overrides=args.override,
             seed=seed,
-            part=args.part,
+            seconds=args.seconds,
         )
         print(launch.display_command, flush=True)
         if args.dry_run:
@@ -58,14 +58,31 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _summary(output: Path, seeds: list[int]) -> None:
-    scores = {}
+    """What the station counts: success, over what all episodes handled together, throughput and damage."""
+    rows = {}
     for seed in seeds:
         file = output / f"run_{seed:04d}" / "result.json"
         if file.is_file():
-            scores[seed] = float(json.loads(file.read_text())["score"])
-    print("\n".join(f"seed {seed}: score {score:.3f}" for seed, score in scores.items()))
-    if scores:
-        print(f"mean of {len(scores)} of {len(seeds)} episodes: {sum(scores.values()) / len(scores):.3f} ({output})")
+            result = json.loads(file.read_text())
+            counted = result.get("details") or {}
+            tries = counted.get("tries", 1)
+            rows[seed] = (
+                counted.get("successes", float(result["score"]) * tries),
+                tries,
+                counted.get("throughput"),
+                counted.get("damaged"),
+            )
+
+    def line(name: str, group: list[tuple]) -> str:
+        words = f"{name}: success {sum(row[0] for row in group) / max(1, sum(row[1] for row in group)):.1%}"
+        for unit, index in (("per minute", 2), ("damaged", 3)):
+            values = [row[index] for row in group if row[index] is not None]
+            words += f", {sum(values) / len(values):.2f} {unit}" if values else ""
+        return words
+
+    print("\n".join(line(f"seed {seed}", [row]) for seed, row in rows.items()))
+    if rows:
+        print(line(f"all {len(rows)} of {len(seeds)} episodes", list(rows.values())) + f" ({output})")
 
 
 def _play(args: argparse.Namespace) -> int:
@@ -85,7 +102,7 @@ def add_cap_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument("--station", help="YAM tasks: the station profile")
     run.add_argument("--prompt", help='YAM tasks: visible object description, for example "blue cube".')
     run.add_argument("--seed", "--seeds", dest="seeds", type=read_seeds, default=[0], help="Station tasks: 51 or 51-60")
-    run.add_argument("--part", help="Station tasks: another task that the station offers")
+    run.add_argument("--seconds", type=float, help="Station tasks: a shorter episode than the task has, for a test")
     run.add_argument("--output", type=Path)
     run.add_argument("--no-record", action="store_true")
     run.add_argument("--debug-ui", action="store_true")

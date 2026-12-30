@@ -11,7 +11,7 @@ model of the robot (`robot.urdf`, `robot.json`, `curobo.yml`, `scene.yml`).
 ```bash
 uv run enpire cap list
 uv run enpire services start --services curobo          # port 8611, once, if nothing answers there
-uv run enpire cap run cup_packing --seeds 1-3 --output runs/try1 --confirm-motion
+uv run enpire cap run <task> --seeds 1-3 --output runs/try1 --confirm-motion
 ```
 
 If the operator installed the environment, set `UV_NO_SYNC=1` or call
@@ -22,12 +22,19 @@ If the operator installed the environment, set `UV_NO_SYNC=1` or call
 | `run_0001/` | `debug_events.jsonl`, `result.json`, `exec.log`, `images/`, `vis/`, one video for each camera, `profiling.json` |
 | `seed_0001/` | the record of the station itself, if it gives one |
 
-The four tasks are in `cap/saved_scripts/`: `cup_packing`, `cup_unpacking`,
-`box_assembly_packing`, `box_unpacking_disassembly`. Their `main.py` is only the
-template of [`NEW_TASK.md`](NEW_TASK.md). `reset.py` starts the episode of a seed
-and `verify.py` ends it; the station decides about success, and there is no
-verdict before the end. The three run in one process, because an episode lives as
-long as its connection.
+The tasks come from the station: `enpire cap list` shows their names and words, and
+nothing about them is stored here. A task runs the script in
+`cap/saved_scripts/<name>/`. While there is none, it runs the template in
+`cap/saved_scripts/station_task/`, which does nothing (see [`NEW_TASK.md`](NEW_TASK.md)):
+copy that folder to the name of the task and write the policy in its `main.py`.
+There is no need to register it. `reset.py` starts the episode of a seed and
+`verify.py` ends it; the station decides about success, and there is no verdict
+before the end. The three run in one process, because an episode lives as long as
+its connection.
+
+When a script ends, the scene goes on to the end of its time with a robot that
+stands still, so what is left undone counts. For a short test, add `--seconds 20`.
+After the last seed, `cap run` prints success, throughput and damage over all episodes.
 
 From Python, `enpire.env.forge.robot.station.environment.StationEnvironment` is an
 `Environment`: `reset(seed=)`, `observe()`, `step(action)`, `verify()`, `close()`.
@@ -51,7 +58,6 @@ All of [`SKILL_LIBRARY.md`](SKILL_LIBRARY.md), and the published skills, example
 - Moves in the background run one after the other. For two arms at the same time
   use `freespace_move(side="both", ...)`.
 - `set_gripper` reports `stall_held` if something between the jaws stopped them.
-- `get_station_observation()` returns everything that the station shows.
 - `segment_object` and `segment_all_objects` ask SAM3 on port 6767. If the station
   shows the exact state to policies, they get exact masks instead.
 
@@ -80,10 +86,10 @@ was a success, or what a `reward` function of the observation says.
 
 ```bash
 export RL_DATA_PATH=/path/outside/the/repo        # with pretrained/resnet10_params.pkl, or RESNET10_CKPT_PATH
-uv run enpire rl collect cup_packing --data-dir $RL_DATA_PATH/demos --seeds 1-20    # main.py with a demo
+uv run enpire rl collect <task> --data-dir $RL_DATA_PATH/demos --seeds 1-20    # main.py with a demo
 uv run enpire rl learner --task station_right     # each in its own terminal; also station_left
 uv run enpire rl actor --task station_right
-uv run enpire rl collect cup_packing --data-dir $RL_DATA_PATH/online --seeds 101-200   # main.py without the demo
+uv run enpire rl collect <task> --data-dir $RL_DATA_PATH/online --seeds 101-200   # main.py without the demo
 uv run enpire rl score --data-dir $RL_DATA_PATH/online --window 50
 ```
 
@@ -99,7 +105,7 @@ uv run enpire rl score --data-dir $RL_DATA_PATH/online --window 50
 ## Hand in a policy
 
 ```bash
-STATION_TASK=cup_packing STATION_SEED=7 uv run enpire cap play <folder>
+STATION_TASK=<task> STATION_SEED=7 uv run enpire cap play <folder>
 ```
 
 plays one episode with a folder that has `policy.py`, a program that uses

@@ -60,6 +60,9 @@ class Station:
     def __init__(self, path: str | None = None) -> None:
         self.path = path
 
+    def tasks(self) -> list[dict[str, Any]]:
+        return [{"name": name, "words": f"The words of {name}."} for name in ("first_task", "second_task")]
+
     def start(self, task: Any = None, seed: int = 0, out: Any = None, seconds: Any = None, vary: bool = False, code: Any = None) -> Episode:
         for path in (code, out):
             if path and "outside" in str(path):

@@ -244,12 +244,6 @@ class StationEnv:
                 "ee_quat": Rotation.from_matrix(np.asarray(hand["rotation"])).as_quat(),
             }
 
-    def get_station_observation(self) -> dict[str, Any]:
-        """All that the station shows to a policy now, without images."""
-        with self._lock:
-            self._refresh()
-            return self.environment.last
-
     # ------------------------------------------------------------------
     # Motion
     # ------------------------------------------------------------------

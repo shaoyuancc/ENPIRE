@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Take cups out of full boxes and stand them one by one on a conveyor, with two arms.
+"""Template for a policy on a station: it looks at the scene and does nothing.
 
-This is only the template for a policy: it looks at the scene and does nothing.
+It runs for every task of the station that has no folder of its own yet. Copy this
+folder to ``cap/saved_scripts/<name of the task>/`` and write the policy there.
 """
 
 from skill_library.namespace import *  # noqa: F401,F403

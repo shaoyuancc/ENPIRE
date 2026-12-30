@@ -37,11 +37,12 @@ class StationAdapter:
         output = cfg_select(cfg, "script_output_dir", None)
         out = os.environ.get("STATION_OUT") or (output and str(Path(output).resolve() / f"seed_{seed:04d}"))
         script = cfg_select(cfg, "script_file", None)
+        seconds = float(os.environ.get("STATION_SECONDS") or 0) or None  # None: as long as the task
         code = os.environ.get("ENPIRE_POLICY_DIR") or (script and _folder(script))
         # The station takes only paths in its work folder. A program or a record elsewhere is no reason not to play.
         for given in ({"out": out, "code": code}, {"out": out}, {}):
             try:
-                env = StationEnv(StationEnvironment(**given), seed=seed)
+                env = StationEnv(StationEnvironment(seconds=seconds, **given), seed=seed)
                 break
             except RuntimeError as exc:
                 if not given or "not in the work folder" not in str(exc):

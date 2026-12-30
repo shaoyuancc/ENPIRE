@@ -206,3 +206,35 @@ def test_paths_outside_the_work_folder_do_not_stop_an_episode(link, monkeypatch,
     monkeypatch.setenv("CAP_ROBOT_TYPE", "station")
     StationAdapter().create_runtime(cfg=OmegaConf.create({}), runtime_role="script", seed=1)
     assert (link.episodes[-1].out, link.episodes[-1].code) == kept
+
+
+def test_tasks_come_from_the_station_and_run_their_own_script_if_there_is_one(link, monkeypatch, tmp_path) -> None:
+    from enpire.policy.cap import launcher
+
+    monkeypatch.delenv("STATION_SOCKET", raising=False)
+    assert launcher.station_tasks() == ()  # Without a station, only the published tasks
+    monkeypatch.setenv("STATION_SOCKET", str(tmp_path / "socket"))
+    monkeypatch.setattr(launcher, "FORGE_ROOT", tmp_path)
+    own = tmp_path / "cap/saved_scripts/second_task/main.py"
+    for file in (own, tmp_path / "cap/saved_scripts/station_task/main.py", tmp_path / "run_script.py"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    first, second = launcher.station_tasks()
+    assert (first.name, first.script) == ("first_task", "cap/saved_scripts/station_task/main.py")
+    assert (second.name, second.script) == ("second_task", "cap/saved_scripts/second_task/main.py")
+    assert second.description == "The words of second_task."
+    launch = launcher.build_cap_launch("first_task", seed=4, seconds=20)
+    assert (launch.env["STATION_TASK"], launch.env["STATION_SECONDS"]) == ("first_task", "20")
+
+
+def test_the_summary_counts_over_all_episodes_together(tmp_path, capsys) -> None:
+    from enpire.policy.cap.commands import _summary
+
+    for seed, successes, tries, throughput in ((1, 9, 10, 4.0), (2, 0, 30, 0.0)):
+        folder = tmp_path / f"run_{seed:04d}"
+        folder.mkdir()
+        details = {"successes": successes, "tries": tries, "throughput": throughput, "damaged": 1}
+        (folder / "result.json").write_text(json.dumps({"score": successes / tries, "details": details}))
+    _summary(tmp_path, [1, 2, 3])
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last.startswith("all 2 of 3 episodes: success 22.5%, 2.00 per minute, 1.00 damaged")
