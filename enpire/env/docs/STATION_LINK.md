@@ -32,13 +32,48 @@ There is no need to register it. `reset.py` starts the episode of a seed and
 before the end. The three run in one process, because an episode lives as long as
 its connection.
 
-When a script ends, the scene goes on to the end of its time with a robot that
-stands still, so what is left undone counts. For a short test, add `--seconds 20`.
-After the last seed, `cap run` prints success, throughput and damage over all episodes.
+When a script ends before the time is over, the episode ends at once. In the final
+scoring the scene goes on to the end of its time while the robot stands still, so
+what is left undone counts. `--play-out` does the same here: use it to compare
+policies that may end early. `--seconds 20` gives a shorter episode from the start.
+After the last seed, `cap run` prints success, throughput and damage over all
+episodes, and how many ended early.
 
 From Python, `enpire.env.forge.robot.station.environment.StationEnvironment` is an
 `Environment`: `reset(seed=)`, `observe()`, `step(action)`, `verify()`, `close()`.
 Its actions and observations hold every part that the robot has.
+
+## Practice tasks: your own reset, verdict and reward
+
+The reset and the verdict of the station's own task are fixed. To work on one part of
+it, or to train a policy for that part, make a practice task with your own:
+
+1. Write `cap/saved_scripts/<name>/` with `main.py`, `reset.py` and `verify.py`.
+2. Register it in `_TASKS` in `enpire/policy/cap/launcher.py`, as
+   [`NEW_TASK.md`](NEW_TASK.md) says, with `station_link=True`.
+
+It plays in the same scenes as the station's task, and `cap run` and `rl collect`
+take its name.
+
+```python
+# reset.py: the scene of the seed, and then the robot brings it to where the practice begins
+import json
+print(json.dumps(reset_episode()))
+go_home()
+
+# verify.py: your verdict, from cameras and robot state. The episode ends here
+import json
+lifted = bool(get_robot_state().right_ee_pos[2] > 0.2)
+print(json.dumps(verify_episode(success=lifted, score=float(lifted))))
+```
+
+- A start that the robot cannot reach by itself is not possible: as on a real robot,
+  nothing but the robot changes the scene.
+- `result.json` has your verdict, and that of the station under `details.station`.
+- Your verdict is also the reward of `learn_skill`. For a reward within an episode,
+  give `learn_skill` a `reward` function (see below). Then one episode can hold many
+  tries: let the script bring things back between them.
+- Only the station's own task counts for the score.
 
 ## Script functions
 
@@ -79,10 +114,19 @@ learn_skill("insert", {"control_mode": "right", "demo": lambda obs: [0, 0, -0.00
 ```
 
 `obs` has `{side}_ee_pos`, `{side}_ee_rot6d`, `{side}_gripper_pos` and
-`{top,left,right}_camera_image` (256 x 256). An action moves the hand by a step in
-the frame of the station. All parameters are in the docstring of `learn_skill`.
-The reward is 1 at the last step if the station says at the end that the episode
-was a success, or what a `reward` function of the observation says.
+`{top,left,right}_camera_image` (256 x 256). All parameters are in the docstring of
+`learn_skill`.
+
+The actor gives 3 numbers, 25 to 30 times a second: how far the hand moves along x, y
+and z of the station until the next action, by default at most 0.3, 0.3 and 0.6 mm. The hand
+keeps its orientation and the jaws keep their opening. These are the action and the
+limits of the published insertion tasks. So let the script do the rest, such as
+reaching, turning and gripping.
+
+The reward is given at the last step: 1 if the verdict at the end of the episode is a
+success, else 0. For the station's own task that needs every part of it to succeed,
+so train on a practice task, or give a `reward` function of the observation; the
+skill ends when that returns 1.
 
 ```bash
 export RL_DATA_PATH=/path/outside/the/repo        # with pretrained/resnet10_params.pkl, or RESNET10_CKPT_PATH

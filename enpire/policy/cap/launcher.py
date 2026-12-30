@@ -84,7 +84,7 @@ class CapLaunch:
         station = self.env.get("ENPIRE_YAM_STATION")
         prompt = self.env.get("ENPIRE_PICK_PROMPT")
         prefix = []
-        for name in ("STATION_TASK", "STATION_OUT", "STATION_SECONDS"):
+        for name in ("STATION_TASK", "STATION_OUT", "STATION_SECONDS", "STATION_PLAY_OUT"):
             if "robot=station" in self.command and self.env.get(name):
                 prefix.append(f"{name}={shlex.quote(self.env[name])}")
         if station:
@@ -108,6 +108,7 @@ def build_cap_launch(
     overrides: Sequence[str] = (),
     seed: int = 0,
     seconds: float | None = None,
+    play_out: bool = False,
 ) -> CapLaunch:
     definition = _TASKS.get(task)
     if definition is None:
@@ -121,7 +122,7 @@ def build_cap_launch(
     if not runner.is_file() or not script.is_file():
         raise FileNotFoundError(f"Incomplete source checkout: expected {runner} and {script}")
     if definition.station_link:
-        return _station_launch(definition, runner, output, record, debug_ui, overrides, seed, seconds)
+        return _station_launch(definition, runner, output, record, debug_ui, overrides, seed, seconds, play_out)
     if not station:
         raise ValueError("A YAM task needs --station")
     command = [
@@ -159,6 +160,7 @@ def _station_launch(
     overrides: Sequence[str],
     seed: int,
     seconds: float | None,
+    play_out: bool,
 ) -> CapLaunch:
     """One episode: our log goes to run_<seed>, the record of the station to seed_<seed> beside it."""
     if output is None:
@@ -179,8 +181,13 @@ def _station_launch(
         *overrides,
     ]
     env = os.environ.copy()
-    env["STATION_TASK"] = definition.name
+    if definition.name in _TASKS:  # A practice task plays in the scene of the station's own task
+        env.pop("STATION_TASK", None)
+    else:
+        env["STATION_TASK"] = definition.name
     env["STATION_OUT"] = str(output / f"seed_{seed:04d}")
+    if play_out:
+        env["STATION_PLAY_OUT"] = "1"
     if seconds is not None:
         env["STATION_SECONDS"] = str(seconds)
     return CapLaunch(definition, tuple(command), env, FORGE_ROOT)

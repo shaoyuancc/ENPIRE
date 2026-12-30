@@ -25,10 +25,21 @@ pytest.importorskip("cv2")
 
 @pytest.fixture
 def link(monkeypatch):
+    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_anygrasp, segmentation
+
     monkeypatch.setitem(sys.modules, "station_link", fake)
     monkeypatch.setattr(fake.Station, "episodes", [])
     monkeypatch.setattr(fake.Station, "observe_groups", ["color", "depth"])
     monkeypatch.setattr(fake.Station, "parts", fake.TWO_ARMS)
+    # The station sets these to its robot. Other tests expect the published values
+    for module, name in (
+        (grasp_2d, "_TWO_D_GRASP_PLANNER_Z_M"),
+        (grasp_2d, "_TWO_D_GRASP_WIDTH_M"),
+        (grasp_anygrasp, "ANYGRASP_MIN_PLANNER_Z_M"),
+        (grasp_anygrasp, "GRIPPER_DEFAULT_WIDTH_M"),
+        (segmentation, "_CAMERA_NAMES"),
+    ):
+        monkeypatch.setattr(module, name, getattr(module, name))
     return fake.Station
 
 
@@ -225,6 +236,29 @@ def test_tasks_come_from_the_station_and_run_their_own_script_if_there_is_one(li
     assert second.description == "The words of second_task."
     launch = launcher.build_cap_launch("first_task", seed=4, seconds=20)
     assert (launch.env["STATION_TASK"], launch.env["STATION_SECONDS"]) == ("first_task", "20")
+
+
+def test_a_practice_task_has_its_own_verdict_in_the_scene_of_the_station(link, monkeypatch, tmp_path) -> None:
+    from enpire.env.forge.cap.env.station.env import StationEnv
+    from enpire.policy.cap import launcher
+
+    script = tmp_path / "cap/saved_scripts/insert/main.py"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    (tmp_path / "run_script.py").touch()
+    monkeypatch.setattr(launcher, "FORGE_ROOT", tmp_path)
+    task = launcher.TaskDefinition("insert", "cap/saved_scripts/insert/main.py", "Insert one bolt.", station_link=True)
+    monkeypatch.setitem(launcher._TASKS, "insert", task)
+    monkeypatch.setenv("STATION_TASK", "from_outside")
+    launch = launcher.build_cap_launch("insert", seed=2, play_out=True)
+    assert "STATION_TASK" not in launch.env and launch.env["STATION_PLAY_OUT"] == "1"
+
+    env, heard = StationEnv(StationEnvironment(), seed=3), []
+    env.at_end.append(heard.append)
+    outcome = env.verify(success=True, height=0.2)
+    assert outcome["success"] and outcome["score"] == 1.0 and outcome["height"] == 0.2
+    assert outcome["station"]["success"] is False and heard == [outcome]  # Also the reward of learn_skill
+    assert env.task_info()["method"] == "verify.py"
 
 
 def test_the_summary_counts_over_all_episodes_together(tmp_path, capsys) -> None:

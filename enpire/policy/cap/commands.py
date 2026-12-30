@@ -45,6 +45,7 @@ def _run(args: argparse.Namespace) -> int:
             overrides=args.override,
             seed=seed,
             seconds=args.seconds,
+            play_out=args.play_out,
         )
         print(launch.display_command, flush=True)
         if args.dry_run:
@@ -59,13 +60,14 @@ def _run(args: argparse.Namespace) -> int:
 
 def _summary(output: Path, seeds: list[int]) -> None:
     """What the station counts: success, over what all episodes handled together, throughput and damage."""
-    rows = {}
+    rows, early = {}, 0
     for seed in seeds:
         file = output / f"run_{seed:04d}" / "result.json"
         if file.is_file():
             result = json.loads(file.read_text())
             counted = result.get("details") or {}
             tries = counted.get("tries", 1)
+            early += str(counted.get("ended", "")).startswith("ended by the program")
             rows[seed] = (
                 counted.get("successes", float(result["score"]) * tries),
                 tries,
@@ -83,6 +85,8 @@ def _summary(output: Path, seeds: list[int]) -> None:
     print("\n".join(line(f"seed {seed}", [row]) for seed, row in rows.items()))
     if rows:
         print(line(f"all {len(rows)} of {len(seeds)} episodes", list(rows.values())) + f" ({output})")
+    if early:
+        print(f"{early} ended before the time was over, so what they left undone is not counted. --play-out counts it.")
 
 
 def _play(args: argparse.Namespace) -> int:
@@ -103,6 +107,11 @@ def add_cap_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument("--prompt", help='YAM tasks: visible object description, for example "blue cube".')
     run.add_argument("--seed", "--seeds", dest="seeds", type=read_seeds, default=[0], help="Station tasks: 51 or 51-60")
     run.add_argument("--seconds", type=float, help="Station tasks: a shorter episode than the task has, for a test")
+    run.add_argument(
+        "--play-out",
+        action="store_true",
+        help="Station tasks: if the script ends early, let the scene go on to the end of its time, as the final scoring does",
+    )
     run.add_argument("--output", type=Path)
     run.add_argument("--no-record", action="store_true")
     run.add_argument("--debug-ui", action="store_true")

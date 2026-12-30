@@ -129,9 +129,14 @@ class StationEnvironment:
         return self._running().segment(camera, words)
 
     def verify(self) -> VerificationResult:
-        """End the episode. The station says whether the task succeeded."""
+        """End the episode. The station says whether the task succeeded.
+
+        With time left, the episode ends at once. With STATION_PLAY_OUT=1 the scene goes
+        on to the end of its time, as in the final scoring, while the robot stands still.
+        """
         if self._result is None:
-            self._result = dict(self._running().finish(error=self.error) or {})
+            play_out = os.environ.get("STATION_PLAY_OUT", "0") != "0"
+            self._result = dict(self._running().finish(error=self.error, play_out=play_out) or {})
         result = self._result
         score = float(result.get("success") or 0.0)  # For a task with many objects, the share that went well
         return VerificationResult(

@@ -199,8 +199,13 @@ class StationEnv:
             **({"still_parts": {**self.still, "note": "No function moves these parts. They keep their last command."}} if self.still else {}),
         }
 
-    def verify(self) -> dict[str, Any]:
-        """End the episode. The station says how it went."""
+    def verify(self, success: bool | None = None, score: float | None = None, **details: Any) -> dict[str, Any]:
+        """End the episode. The station says how it went.
+
+        A practice task has a verdict of its own: ``verify.py`` gives success, and perhaps a
+        score from 0 to 1 and details. It takes the place of that of the station, which is
+        kept under ``station``.
+        """
         result = self.environment.verify()
         self.outcome = {
             "success": result.success,
@@ -208,6 +213,9 @@ class StationEnv:
             "reason": result.reason,
             **{key: value for key, value in result.metrics.items() if key not in ("success", "score")},
         }
+        if success is not None:
+            score = float(success) if score is None else float(score)
+            self.outcome = {"success": bool(success), "score": score, "reason": result.reason, **details, "verdict": "verify.py", "station": self.outcome}
         self._tell_end()
         return self.outcome
 
@@ -220,7 +228,7 @@ class StationEnv:
         """The task for a script. Whether it succeeded is only known after verify."""
         if self.outcome is None:
             return {**self.describe(), "time": self.time}
-        return {**self.outcome, "reward": self.outcome["score"], "method": "station"}
+        return {**self.outcome, "reward": self.outcome["score"], "method": self.outcome.get("verdict", "station")}
 
     def _moved(self) -> None:
         self._motions += 1

@@ -190,6 +190,6 @@ class Episode:
         mask[10:20, 30:36] = True
         return [{"name": "cup0", "words": ["cup"], "mask": mask, "box": [30, 10, 36, 20]}]
 
-    def finish(self, error: str | None = None) -> dict[str, Any]:
+    def finish(self, error: str | None = None, play_out: bool = False) -> dict[str, Any]:
         self.done, self.error = True, error
         return {"task": self.about["task"], "seed": self.seed, "success": 0.5, "counts": {"cups": 1}, "seconds": self.time, "error": error}
