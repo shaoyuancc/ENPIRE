@@ -1,0 +1,57 @@
+# @package _global_
+# Experiment: a 3-D delta-EEF policy for one hand of a station behind station_link.
+# Actor, learner and station are on one machine with one graphics card. The launcher
+# (`enpire rl actor|learner --task station_left|station_right`) chooses the hand.
+
+task:
+  disk_buffer_path: ${oc.env:RL_DATA_PATH}
+  # Episodes of `learn_skill` with a "demo" function. The folder must exist, but may be empty.
+  reuse_buffer_dirs:
+    - ${oc.env:RL_DATA_PATH}/demos
+  buffer_update_freq: 5.0
+
+train:
+  batch_size: 256
+  cta_ratio: 1
+  encoder_type: resnet10
+  freeze_visual_encoder: true
+  resnet10_ckpt_path: ${oc.env:RESNET10_CKPT_PATH,${oc.env:RL_DATA_PATH}/pretrained/resnet10_params.pkl}
+  backup_entropy: false
+  training_starts: 256
+  replay_buffer_capacity: 50000
+  demo_buffer_capacity: 25000
+  max_steps: 1000000
+  checkpoint_period: 500
+  save_checkpoint_path: ${oc.env:RL_DATA_PATH}/checkpoints/run_${now:%Y%m%d_%H%M%S}
+  warmup_episodes: 0
+  d0812_warmup_actor: false
+  d0813_init_delta_scale: 0.1
+  num_checkpoints_to_keep: 5
+  actor_tui: false
+
+system:
+  # Shares of the one card, beside the planner
+  actor_gpu_mem_fraction: 0.1
+  learner_gpu_mem_fraction: 0.35
+  log_dir: ${oc.env:RL_DATA_PATH}/experiments
+  jax_cache_dir: ${oc.env:RL_DATA_PATH}/jax_cache
+
+wandb:
+  project: pld-station-learner
+
+action_scaling:
+  scales:
+    eef_pos:
+      # Raw meters per normalized action unit for [x, y, z], at 25 to 30 actions per second.
+      # `learn_skill` clips at its delta_ee_translation_xyz_max, so change both together.
+      pos: [0.0003, 0.0003, 0.0006]
+
+env:
+  instruction: ${oc.env:PLD_INSTRUCTION,""}
+  image_filter:
+    mode: drop
+    include: [right_camera_image]
+  proprio_filter:
+    state_eef_rot6d:
+      mode: drop
+      include: [R_z, R_rot6d, R_grip]

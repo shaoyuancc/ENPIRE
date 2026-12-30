@@ -235,6 +235,20 @@ class YamMotionPlannerCurobo:
     """cuRobo-backed motion planner with the same return format as YamMotionPlanner."""
 
     ROBOT_TYPE = "yam"
+    # What another two-arm robot sets before this __init__ runs.
+    _left_dof = 6
+    _right_dof = 6
+    _goal_frames = ("left_grasp", "right_grasp")
+    _self_collision = False
+    _batch_capacity = _DEFAULT_BATCH_PLANNER_CAPACITY
+
+    def _make_kinematics(self) -> Any:
+        return YamKinematics()
+
+    def _make_validator(self) -> Any:
+        from enpire.env.forge.experimental.motion_planner import YamMotionPlanner
+
+        return YamMotionPlanner()
 
     def __init__(
         self,
@@ -285,7 +299,7 @@ class YamMotionPlannerCurobo:
         self._tensor_args = self._DeviceCfg(
             device=self._torch.device(self._device)
         )
-        self._kin = YamKinematics()
+        self._kin = self._make_kinematics()
         self._joint_names: list[str] | None = None
         self._joint_limit_lower: np.ndarray | None = None
         self._joint_limit_upper: np.ndarray | None = None
@@ -293,7 +307,7 @@ class YamMotionPlannerCurobo:
         self._depth_world_cfg = None
         self._debug_world_cfg = None
         self._depth_scene_version = 0
-        self._batch_planner_capacity = int(_DEFAULT_BATCH_PLANNER_CAPACITY)
+        self._batch_planner_capacity = int(self._batch_capacity)
         self._motion_gen = None
         self._ee_pose_plan_config = None
         self._setup_motion_gen()
@@ -312,11 +326,7 @@ class YamMotionPlannerCurobo:
         self._validator = None
         if validate_with_mujoco and self._collision_checking:
             try:
-                from enpire.env.forge.experimental.motion_planner import (
-                    YamMotionPlanner as MujocoPlanner,
-                )
-
-                self._validator = MujocoPlanner()
+                self._validator = self._make_validator()
             except Exception as exc:  # pragma: no cover - best effort only
                 print(
                     f"[cuRoboPlanner] MuJoCo validator unavailable, continuing without it: {exc}"
@@ -470,10 +480,14 @@ class YamMotionPlannerCurobo:
             scene_model = None
         motion_gen_cfg = self._MotionPlannerCfg.create(
             robot=deepcopy(robot_cfg),
-            metrics_rollout=_metrics_rollout_without_self_collision(),
+            **(
+                {}
+                if self._self_collision
+                else {"metrics_rollout": _metrics_rollout_without_self_collision()}
+            ),
             scene_model=scene_model,
             collision_cache=collision_cache,
-            self_collision_check=False,
+            self_collision_check=self._self_collision,
             device_cfg=self._tensor_args,
             use_cuda_graph=_USE_CUDA_GRAPH_BY_DEFAULT,
             num_ik_seeds=int(motion_gen_preset["num_ik_seeds"]),
@@ -678,8 +692,8 @@ class YamMotionPlannerCurobo:
         assert self._joint_limit_upper is not None
         q = np.concatenate(
             [
-                np.asarray(left_jp, dtype=np.float64).reshape(6),
-                np.asarray(right_jp, dtype=np.float64).reshape(6),
+                np.asarray(left_jp, dtype=np.float64).reshape(self._left_dof),
+                np.asarray(right_jp, dtype=np.float64).reshape(self._right_dof),
             ]
         )
         q_clipped = np.clip(q, self._joint_limit_lower, self._joint_limit_upper)
@@ -688,12 +702,12 @@ class YamMotionPlannerCurobo:
             print(
                 f"[cuRoboPlanner] Clipped {label} to joint limits (max Δ={max_delta:.4f} rad)"
             )
-        return q_clipped[:6], q_clipped[6:12]
+        return q_clipped[: self._left_dof], q_clipped[self._left_dof :]
 
     def _make_joint_state(self, left_jp: np.ndarray, right_jp: np.ndarray):
         assert self._joint_names is not None
-        left = np.asarray(left_jp, dtype=np.float32).reshape(-1, 6)
-        right = np.asarray(right_jp, dtype=np.float32).reshape(-1, 6)
+        left = np.asarray(left_jp, dtype=np.float32).reshape(-1, self._left_dof)
+        right = np.asarray(right_jp, dtype=np.float32).reshape(-1, self._right_dof)
         if left.shape[0] != right.shape[0]:
             raise ValueError(
                 f"Mismatched batch sizes for left/right joint states: {left.shape[0]} vs {right.shape[0]}"
@@ -743,8 +757,8 @@ class YamMotionPlannerCurobo:
     ):
         """Build cuRobo v0.8's explicit multi-tool goal tensor."""
         pose_by_frame = {
-            "left_grasp": self._make_pose(left_pos, left_quat_xyzw),
-            "right_grasp": self._make_pose(right_pos, right_quat_xyzw),
+            self._goal_frames[0]: self._make_pose(left_pos, left_quat_xyzw),
+            self._goal_frames[1]: self._make_pose(right_pos, right_quat_xyzw),
         }
         tool_frames = list(getattr(self._motion_gen, "tool_frames", pose_by_frame))
         return self._GoalToolPose.from_poses(
@@ -1089,11 +1103,11 @@ class YamMotionPlannerCurobo:
 
         start_state = self._make_joint_state(
             np.tile(
-                np.asarray(current_left_jp, dtype=np.float64).reshape(1, 6),
+                np.asarray(current_left_jp, dtype=np.float64).reshape(1, self._left_dof),
                 (fixed_batch_size, 1),
             ),
             np.tile(
-                np.asarray(current_right_jp, dtype=np.float64).reshape(1, 6),
+                np.asarray(current_right_jp, dtype=np.float64).reshape(1, self._right_dof),
                 (fixed_batch_size, 1),
             ),
         )
@@ -1197,11 +1211,11 @@ class YamMotionPlannerCurobo:
                         dtype=np.float64,
                     )
                     raw_left_positions = np.asarray(
-                        positions[:, :6], dtype=np.float64
-                    ).reshape(-1, 6)
+                        positions[:, : self._left_dof], dtype=np.float64
+                    ).reshape(-1, self._left_dof)
                     raw_right_positions = np.asarray(
-                        positions[:, 6:12], dtype=np.float64
-                    ).reshape(-1, 6)
+                        positions[:, self._left_dof :], dtype=np.float64
+                    ).reshape(-1, self._right_dof)
                     if validate_trajectory:
                         left_positions, right_positions, validation_error = (
                             self._validate_trajectory(
@@ -1227,14 +1241,14 @@ class YamMotionPlannerCurobo:
                         if side == "left":
                             right_positions = np.tile(
                                 np.asarray(current_right_jp, dtype=np.float64).reshape(
-                                    1, 6
+                                    1, self._right_dof
                                 ),
                                 (len(left_positions), 1),
                             )
                         elif side == "right":
                             left_positions = np.tile(
                                 np.asarray(current_left_jp, dtype=np.float64).reshape(
-                                    1, 6
+                                    1, self._left_dof
                                 ),
                                 (len(right_positions), 1),
                             )
@@ -1363,9 +1377,9 @@ class YamMotionPlannerCurobo:
             return {
                 "status": status,
                 "status_detail": status_detail,
-                "position": np.empty((0, 12), dtype=np.float64),
-                "left_positions": np.empty((0, 6), dtype=np.float64),
-                "right_positions": np.empty((0, 6), dtype=np.float64),
+                "position": np.empty((0, self._left_dof + self._right_dof), dtype=np.float64),
+                "left_positions": np.empty((0, self._left_dof), dtype=np.float64),
+                "right_positions": np.empty((0, self._right_dof), dtype=np.float64),
                 "position_error_m": position_error_m,
                 "rotation_error_deg": rotation_error_deg,
                 **{
@@ -1376,19 +1390,19 @@ class YamMotionPlannerCurobo:
             }
 
         left_positions = (
-            np.asarray(left_positions_by_index[0], dtype=np.float64).reshape(-1, 6)
+            np.asarray(left_positions_by_index[0], dtype=np.float64).reshape(-1, self._left_dof)
             if left_positions_by_index and left_positions_by_index[0] is not None
-            else np.empty((0, 6), dtype=np.float64)
+            else np.empty((0, self._left_dof), dtype=np.float64)
         )
         right_positions = (
-            np.asarray(right_positions_by_index[0], dtype=np.float64).reshape(-1, 6)
+            np.asarray(right_positions_by_index[0], dtype=np.float64).reshape(-1, self._right_dof)
             if right_positions_by_index and right_positions_by_index[0] is not None
-            else np.empty((0, 6), dtype=np.float64)
+            else np.empty((0, self._right_dof), dtype=np.float64)
         )
         positions = (
             np.concatenate([left_positions, right_positions], axis=1)
             if left_positions.shape[0] and right_positions.shape[0]
-            else np.empty((0, 12), dtype=np.float64)
+            else np.empty((0, self._left_dof + self._right_dof), dtype=np.float64)
         )
         return {
             "status": status,

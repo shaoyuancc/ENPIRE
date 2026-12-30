@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
@@ -21,6 +22,7 @@ class TaskDefinition:
     name: str
     script: str
     description: str
+    station_link: bool = False  # Runs on a station behind station_link, not on YAM hardware
 
 
 _TASKS = {
@@ -30,6 +32,15 @@ _TASKS = {
             "pickup",
             "cap/saved_scripts/skill_library/pick_object.py",
             "Pick the visible object described by a text prompt.",
+        ),
+        *(
+            TaskDefinition(name, f"cap/saved_scripts/{name}/main.py", description, station_link=True)
+            for name, description in (
+                ("cup_packing", "Pack cups into boxes and deliver the full boxes."),
+                ("cup_unpacking", "Take cups out of full boxes and stand them one by one on a conveyor."),
+                ("box_assembly_packing", "Assemble small boxes with a screwdriver, pack and deliver them."),
+                ("box_unpacking_disassembly", "Unpack small boxes, take them apart and sort the parts."),
+            )
         ),
     )
 }
@@ -57,6 +68,9 @@ class CapLaunch:
         station = self.env.get("ENPIRE_YAM_STATION")
         prompt = self.env.get("ENPIRE_PICK_PROMPT")
         prefix = []
+        for name in ("STATION_TASK", "STATION_OUT"):
+            if "robot=station" in self.command and self.env.get(name):
+                prefix.append(f"{name}={shlex.quote(self.env[name])}")
         if station:
             prefix.append(f"ENPIRE_YAM_STATION={shlex.quote(station)}")
         if prompt:
@@ -70,12 +84,14 @@ class CapLaunch:
 def build_cap_launch(
     task: str,
     *,
-    station: str,
-    prompt: str,
+    station: str = "",
+    prompt: str = "",
     output: Path | None = None,
     record: bool = True,
     debug_ui: bool = False,
     overrides: Sequence[str] = (),
+    seed: int = 0,
+    part: str | None = None,
 ) -> CapLaunch:
     try:
         definition = _TASKS[task]
@@ -86,6 +102,10 @@ def build_cap_launch(
     script = root / definition.script
     if not runner.is_file() or not script.is_file():
         raise FileNotFoundError(f"Incomplete source checkout: expected {runner} and {script}")
+    if definition.station_link:
+        return _station_launch(definition, runner, output, record, debug_ui, overrides, seed, part)
+    if not station:
+        raise ValueError("A YAM task needs --station")
     command = [
         sys.executable,
         str(runner),
@@ -110,3 +130,68 @@ def build_cap_launch(
         raise ValueError("Pickup prompt must be a single printable line of at most 256 characters")
     env["ENPIRE_PICK_PROMPT"] = object_prompt
     return CapLaunch(definition, tuple(command), env, root)
+
+
+def _station_launch(
+    definition: TaskDefinition,
+    runner: Path,
+    output: Path | None,
+    record: bool,
+    debug_ui: bool,
+    overrides: Sequence[str],
+    seed: int,
+    part: str | None,
+) -> CapLaunch:
+    """One episode: our log goes to run_<seed>, the record of the station to seed_<seed> beside it."""
+    if output is None:
+        output = FORGE_ROOT / "logs" / f"{definition.name}_{datetime.now():%Y%m%dT%H%M%S}"
+    output = output.expanduser().resolve()
+    command = [
+        sys.executable,
+        str(runner),
+        "robot=station",
+        f"script_file={definition.script}",
+        "env.name=station",
+        f"env.seed={seed}",
+        "skill_library_path=cap/saved_scripts/skill_library",
+        f"execution.record={'true' if record else 'false'}",
+        f"debug_ui.launch={'true' if debug_ui else 'false'}",
+        "runtime.exit_on_error=true",
+        f"script_output_dir={output / f'run_{seed:04d}'}",
+        *overrides,
+    ]
+    env = os.environ.copy()
+    env["STATION_TASK"] = part or definition.name
+    env["STATION_OUT"] = str(output / f"seed_{seed:04d}")
+    return CapLaunch(definition, tuple(command), env, FORGE_ROOT)
+
+
+def build_play_launch(folder: Path, *, output: Path) -> CapLaunch:
+    """One episode of a handed-in folder: its policy.py, a program, or else its main.py.
+
+    STATION_TASK, STATION_SEED and STATION_OUT say which episode. A skill_library in
+    the folder takes the place of the one in this checkout.
+    """
+    folder = folder.expanduser().resolve()
+    env = os.environ.copy()
+    if (folder / "policy.py").is_file():
+        definition = TaskDefinition("play", str(folder / "policy.py"), "A handed-in program.", station_link=True)
+        return CapLaunch(definition, (sys.executable, str(folder / "policy.py")), env, folder)
+    if not (folder / "main.py").is_file():
+        raise ValueError(f"{folder} has neither policy.py nor main.py")
+    skills = folder / "skill_library"
+    definition = TaskDefinition("play", str(folder / "main.py"), "A handed-in script.", station_link=True)
+    env["ENPIRE_POLICY_DIR"] = str(folder)
+    command = (
+        sys.executable,
+        str(FORGE_ROOT / "run_script.py"),
+        "robot=station",
+        f"script_file={definition.script}",
+        "env.name=station",
+        f"env.seed={int(env.get('STATION_SEED') or 0)}",
+        f"skill_library_path={skills if skills.is_dir() else 'cap/saved_scripts/skill_library'}",
+        "execution.record=false",
+        "runtime.exit_on_error=true",
+        f"script_output_dir={output.expanduser().resolve()}",
+    )
+    return CapLaunch(definition, command, env, FORGE_ROOT)

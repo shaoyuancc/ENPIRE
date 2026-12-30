@@ -95,3 +95,34 @@ def test_rolling_score_preserves_pure_rl_filter(tmp_path) -> None:
     assert rows[-1]["cumulative_success_rate"] == pytest.approx(2 / 3)
     pure_rl = [row for row in rows if row["is_pure_rl"]]
     assert pure_rl[-1]["pure_rl_rolling_success_rate"] == pytest.approx(0.5)
+
+
+def test_station_config_and_observation_wrapper(monkeypatch) -> None:
+    import gymnasium as gym
+    from serl_launcher.wrappers.remote_obs import SERLObsWrapper
+
+    monkeypatch.setenv("RL_DATA_PATH", "/data")
+    config_dir = Path(train.__file__).resolve().parents[2] / "configs"
+    with hydra.initialize_config_dir(version_base=None, config_dir=str(config_dir)):
+        cfg = hydra.compose(
+            config_name="config",
+            overrides=["system=gear-yam-24", "task=remote_yam_right_pos3", "+experiment=station_delta_eef"],
+        )
+    assert cfg.system.learner_gpu_mem_fraction + cfg.system.actor_gpu_mem_fraction < 0.5
+    assert cfg.train.save_checkpoint_path.startswith("/data/checkpoints/")
+    assert cfg.train.resnet10_ckpt_path.endswith("resnet10_params.pkl")
+    assert cfg.env.action_repr == "delta_eef_rot6d" and cfg.task.action_repr == "delta_eef_pos"
+
+    class Remote(gym.Env):
+        observation_space = gym.spaces.Dict(
+            {
+                "right_camera_image": gym.spaces.Box(0, 255, (48, 64, 3), np.uint8),
+                "state_eef_rot6d": gym.spaces.Box(-1, 1, (8,), np.float32),
+            }
+        )
+        action_space = gym.spaces.Box(-1, 1, (10,))
+
+    env = SERLObsWrapper(Remote(), ["state_eef_rot6d"], ["right_camera_image"], image_size=(32, 40))
+    obs = env.observation(env.unwrapped.observation_space.sample())
+    assert env.observation_space.contains(obs)
+    assert obs["state"].shape == (8,) and obs["right_camera_image"].shape == (32, 40, 3)

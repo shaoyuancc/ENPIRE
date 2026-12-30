@@ -339,7 +339,7 @@ class EnvironmentLauncher:
 
         # Add observation wrapper
         if "remote_deployment" in self.config.teleop_wrapper_path:
-            from yam_env.utils.env.observation_utils import SERLObsWrapper
+            from serl_launcher.wrappers.remote_obs import SERLObsWrapper
         elif "simpler_env" in self.config.teleop_wrapper_path:
             from simpler_env.utils.env.observation_utils import SERLObsWrapper
         elif "yam_env" in self.config.teleop_wrapper_path:

@@ -14,6 +14,7 @@ Modern configs use ``robot.script_backend._target_``.  Older configs with
 """
 from __future__ import annotations
 
+import json
 import sys
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
@@ -288,6 +289,84 @@ class RealYamBackend(ScriptRunnerBackend):
                     delattr(self._env, "_dashboard")
                 except AttributeError:
                     pass
+
+
+class StationBackend(ScriptRunnerBackend):
+    """Episode lifecycle on a station behind station_link.
+
+    ``reset.py`` and ``verify.py`` beside the script run before and after it, in
+    the same process, because an episode lives as long as its connection. Only
+    they can call ``reset_episode`` and ``verify_episode``.
+    """
+
+    def __init__(self, env: Any, cfg: Any, **_: Any):
+        self._env = env
+        self._cfg = cfg
+        self._script_path: Path | None = None
+
+    def vis_cameras(self, env: Any) -> list[str]:
+        return list(env._profile.camera_names) if env.environment.has_cameras else []
+
+    @property
+    def is_quiet(self) -> bool:
+        return False
+
+    def setup_recorder(
+        self, env: Any, log_dir: Path, cfg: Any
+    ) -> "ScriptRecorder | None":
+        self._log_dir = log_dir
+        if not cfg.recording.enabled or not env.environment.has_cameras:
+            return None
+        from enpire.env.forge.cap.agent.recorder import ScriptRecorder
+
+        recorder = ScriptRecorder.from_env(
+            camera_names=self.vis_cameras(env), output_dir=log_dir
+        )
+        env.set_recorder(recorder)
+        recorder.start()
+        return recorder
+
+    def _run_beside(self, name: str, namespace: dict, function: str, call: Any) -> None:
+        path = self._script_path.with_name(name) if self._script_path else None
+        if path is None or not path.is_file():
+            print(json.dumps(call()))
+            return
+        exec(compile(path.read_text(), str(path), "exec"), {**namespace, function: call})  # noqa: S102
+
+    def _save_images(self, moment: str) -> None:
+        import cv2
+
+        folder = self._log_dir / "images"
+        folder.mkdir(exist_ok=True)
+        for camera in self.vis_cameras(self._env):
+            image = self._env.render_rgb(camera)
+            if image is not None:
+                cv2.imwrite(str(folder / f"{moment}_{camera}.jpg"), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+
+    @contextmanager
+    def exec_context(self, namespace: dict, script_path: Path) -> Iterator[None]:
+        from enpire.env.forge.cap.env.station.clock import station_clock
+
+        self._script_path = script_path
+        self._run_beside("reset.py", namespace, "reset_episode", self._env.describe)
+        self._save_images("start")
+        self._env.after_motion = lambda count: self._save_images(f"step_{count:04d}")
+        saved_scripts = Path(__file__).resolve().parents[1] / "saved_scripts"
+        with station_clock(self._env, script_path.parent, saved_scripts):
+            try:
+                yield
+            except SystemExit as exc:  # A script may end itself; the episode still gets its verdict
+                if exc.code not in (None, 0):
+                    raise RuntimeError(f"the script ended with {exc.code!r}") from exc
+
+    def post_exec(self, exec_error: str | None, namespace: dict) -> None:
+        self._env.environment.error = exec_error.strip().splitlines()[-1] if exec_error else None
+        self._env.after_motion = None
+        try:
+            self._save_images("end")
+        except RuntimeError:
+            pass  # The time was over before the script ended
+        self._run_beside("verify.py", namespace, "verify_episode", self._env.verify)
 
 
 class StudyBackend(ScriptRunnerBackend):

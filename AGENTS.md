@@ -71,6 +71,12 @@ installed automatically have dedicated guides:
 `enpire/env/docs/CUROBO_SETUP.md`, `enpire/env/docs/ANYGRASP_SETUP.md`, and
 `enpire/env/docs/CALIBRATION_BOARD.md`.
 
+## A station behind station_link
+
+If `STATION_SOCKET` is set, the robot is a station that another process serves.
+Read `enpire/env/docs/STATION_LINK.md`: its tasks, what runs there, and how a
+policy is handed in.
+
 ## Implementation rules
 
 1. Pin the source branch and commit in `enpire/env/docs/source_provenance.yaml`.

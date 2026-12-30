@@ -51,6 +51,9 @@ def _resolve_file(path_str: str, saved_scripts_dir: Path) -> Path:
         raise FileNotFoundError(f"Script not found: '{path_str}'")
 
     saved_scripts_dir = saved_scripts_dir.resolve()
+    allowed = [_REPOSITORY_ROOT]
+    if os.environ.get("ENPIRE_POLICY_DIR"):  # A handed-in policy, see `enpire cap play`
+        allowed.append(Path(os.environ["ENPIRE_POLICY_DIR"]).resolve())
     attempts: list[Path] = []
 
     def _try(p: Path) -> Path | None:
@@ -59,7 +62,7 @@ def _resolve_file(path_str: str, saved_scripts_dir: Path) -> Path:
 
     # 1. Direct / absolute / ~/ — only files inside this checkout are allowed.
     result = _try(Path(raw).expanduser())
-    if result and result.is_relative_to(_REPOSITORY_ROOT):
+    if result and any(result.is_relative_to(root) for root in allowed):
         return result
 
     # 2. Repo-relative

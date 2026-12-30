@@ -34,7 +34,7 @@ class PortalMotionPlannerConfig:
     rotation_threshold: float = 0.05
     enable_depth_collision: bool = False
     collision_checking: bool = True
-    robot_type: str = "yam"  # "yam" or "panda"
+    robot_type: str = "yam"  # "yam", "panda" or "station"
 
 
 class PortalMotionPlannerServer:
@@ -90,9 +90,16 @@ class PortalMotionPlannerServer:
                 rotation_threshold=float(self.config.rotation_threshold),
             )
         else:
-            from enpire.env.forge.experimental.motion_planner_curobo import YamMotionPlannerCurobo
+            if robot_type == "station":
+                from enpire.env.forge.experimental.motion_planner_curobo_station import (
+                    StationMotionPlannerCurobo as BimanualPlanner,
+                )
+            else:
+                from enpire.env.forge.experimental.motion_planner_curobo import (
+                    YamMotionPlannerCurobo as BimanualPlanner,
+                )
 
-            planner = YamMotionPlannerCurobo(
+            planner = BimanualPlanner(
                 solver_speed=str(self.config.solver_speed),
                 position_threshold=float(self.config.position_threshold),
                 rotation_threshold=float(self.config.rotation_threshold),
@@ -293,10 +300,12 @@ class PortalMotionPlanner:
         self._finetune_enabled = False
         self._left_gripper = 1.0
         self._right_gripper = 1.0
-        if self._robot_type != "panda":
+        if self._robot_type not in ("panda", "station"):
             self._kin = YamKinematics()
         else:
             self._kin = None
+        # Where the arms stand now, for a robot that can move them. None: as in the model.
+        self.arm_bases: dict[str, Any] | None = None
         self._position_threshold = float(position_threshold)
         self._rotation_threshold = float(rotation_threshold)
         self._owns_server = bool(start_server)
@@ -368,6 +377,8 @@ class PortalMotionPlanner:
         if payload.get("right_gripper") is None:
             payload["right_gripper"] = self._right_gripper
         payload["robot_type"] = self._robot_type
+        if self.arm_bases is not None:
+            payload["arm_bases"] = self.arm_bases
         assert self._client is not None
         return self._client.plan_to_pose(payload).result()
 
@@ -378,6 +389,8 @@ class PortalMotionPlanner:
         if payload.get("right_gripper") is None:
             payload["right_gripper"] = self._right_gripper
         payload["robot_type"] = self._robot_type
+        if self.arm_bases is not None:
+            payload["arm_bases"] = self.arm_bases
         assert self._client is not None
         return self._client.plan_batch_to_pose(payload).result()
 

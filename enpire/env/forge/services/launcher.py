@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
@@ -101,7 +102,7 @@ def build_service_suite(
             "Licensed AnyGrasp grasp-proposal server.",
         ),
         "curobo": ServiceDefinition(
-            "curobo", (python, "-m", "enpire.env.forge.experimental.serve_portal_motion_planner", "--port", "8611", "--solver-speed", "fast", "--robot-type", "yam"), 8611,
+            "curobo", (python, "-m", "enpire.env.forge.experimental.serve_portal_motion_planner", "--port", "8611", "--solver-speed", "fast", "--robot-type", "station" if os.environ.get("STATION_ROBOT_DIR") else "yam"), 8611,
             "Portal RPC motion-planning server.",
         ),
         "nvidia": ServiceDefinition(

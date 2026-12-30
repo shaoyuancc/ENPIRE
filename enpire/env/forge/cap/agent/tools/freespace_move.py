@@ -395,7 +395,14 @@ class FreespaceMoveTool(Tool):
         """Detect robot type from CAP_ROBOT_TYPE env var (default: yam)."""
         return os.environ.get("CAP_ROBOT_TYPE", "yam").strip().lower()
 
-    def _get_planner(
+    def _get_planner(self, **kwargs: Any):
+        """The planner, told where the arms stand now if the env measures it."""
+        planner = self._load_planner(**kwargs)
+        if hasattr(self._env, "arm_bases"):
+            planner.arm_bases = self._env.arm_bases()
+        return planner
+
+    def _load_planner(
         self,
         planner_backend: str = "curobo",
         solver_speed: str = _DEFAULT_SOLVER_SPEED,

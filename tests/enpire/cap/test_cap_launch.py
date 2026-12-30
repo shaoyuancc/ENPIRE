@@ -14,7 +14,7 @@ from enpire.policy.cap.launcher import build_cap_launch, list_tasks
 def test_release_registers_the_moved_pickup_script() -> None:
     launch = build_cap_launch("pickup", station="test-station", prompt="blue cube")
     assert launch.task.script == "cap/saved_scripts/skill_library/pick_object.py"
-    assert [task.name for task in list_tasks()] == ["pickup"]
+    assert [task.name for task in list_tasks() if not task.station_link] == ["pickup"]
 
 
 def test_every_task_points_to_a_migrated_script() -> None:

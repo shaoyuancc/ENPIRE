@@ -29,8 +29,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--robot-type",
         default="yam",
-        choices=("yam", "panda"),
-        help="Robot type: yam (6-DOF bimanual) or panda (7-DOF single arm).",
+        choices=("yam", "panda", "station"),
+        help="Robot type: yam (6-DOF bimanual), panda (7-DOF single arm) or station (STATION_ROBOT_DIR).",
     )
     return parser
 

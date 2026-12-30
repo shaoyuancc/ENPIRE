@@ -18,7 +18,18 @@ _TASK_CONFIGS = {
     "pin_insertion": ("remote_yam_right_pos3", "pin_insertion_delta_eef"),
     "gpu_insertion": ("remote_yam_left_gpu_pos3", "gpu_insertion_delta_eef"),
     "ziptie": ("remote_yam_right_pos3", "ziptie_delta_eef"),
+    "station_left": ("remote_yam_right_pos3", "station_delta_eef"),
+    "station_right": ("remote_yam_right_pos3", "station_delta_eef"),
 }
+_LEFT_HAND = (
+    "env.control_mode=left",
+    "env.image_filter.include=[left_camera_image]",
+    "env.proprio_filter.state_eef_rot6d.include=[L_z,L_rot6d,L_grip]",
+)
+
+
+def pld_tasks() -> tuple[str, ...]:
+    return tuple(_TASK_CONFIGS)
 
 
 def runtime_root() -> Path:
@@ -72,6 +83,9 @@ def build_pld_launch(
             f"Unknown PLD task {task!r}; choose one of {', '.join(sorted(_TASK_CONFIGS))}"
         ) from exc
 
+    on_station = task.startswith("station_")
+    if task == "station_left":
+        overrides = (*_LEFT_HAND, *overrides)
     project = runtime_root()
     command = (
         "uv",
@@ -90,6 +104,9 @@ def build_pld_launch(
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = str(device if device is not None else (0 if role == "actor" else 1))
     env.setdefault("WANDB_MODE", "offline" if role == "actor" else "online")
+    if on_station:  # One card, no account, and an environment that is installed already
+        env.update(CUDA_VISIBLE_DEVICES=str(device or 0), WANDB_MODE="offline")
+        env.setdefault("UV_NO_SYNC", "1")
     return PldLaunch(role=role, task=task, command=command, env=env)
 
 

@@ -1,0 +1,19 @@
+# @package _global_
+robot:
+  adapter:
+    _target_: enpire.env.forge.cap.agent.robot_adapters.station.StationAdapter
+  script_backend:
+    _target_: enpire.env.forge.cap.agent.script_backends.StationBackend
+
+# Events, images and results are always written; the browser UI only on request.
+debug_ui:
+  enabled: true
+  launch: false
+runtime:
+  quiet: false
+  sam3_host: 127.0.0.1
+  sam3_port: 6767
+  anygrasp_host: 127.0.0.1
+  anygrasp_port: 8122
+  curobo_host: 127.0.0.1
+  curobo_port: 8611

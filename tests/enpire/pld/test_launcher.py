@@ -67,3 +67,15 @@ def test_control_dry_run_is_explicit_and_mutations_require_confirmation(capsys) 
     assert "POST http://127.0.0.1:8203/resume" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="--confirm-control"):
         cli_main(["rl", "control", "restart"])
+
+
+def test_station_shares_one_card_and_chooses_the_hand(monkeypatch) -> None:
+    monkeypatch.delenv("UV_NO_SYNC", raising=False)
+    left = build_pld_launch("learner", "station_left", overrides=("train.batch_size=8",))
+    right = build_pld_launch("actor", "station_right")
+
+    assert "+experiment=station_delta_eef" in left.command
+    assert "env.control_mode=left" in left.command and left.command[-1] == "train.batch_size=8"
+    assert not any(part.startswith("env.control_mode") for part in right.command)
+    for launch in (left, right):
+        assert (launch.env["CUDA_VISIBLE_DEVICES"], launch.env["WANDB_MODE"]) == ("0", "offline")
