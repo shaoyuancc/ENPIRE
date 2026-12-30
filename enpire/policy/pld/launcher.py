@@ -107,6 +107,9 @@ def build_pld_launch(
     if on_station:  # One card, no account, and an environment that is installed already
         env.update(CUDA_VISIBLE_DEVICES=str(device or 0), WANDB_MODE="offline")
         env.setdefault("UV_NO_SYNC", "1")
+        # The learner of this checkout, also if another one is installed. What the caller put first stays first
+        own = (project / "src", project / "vendor/serl_launcher", project / "vendor/agentlace")
+        env["PYTHONPATH"] = os.pathsep.join([*filter(None, [env.get("PYTHONPATH")]), *map(str, own)])
     return PldLaunch(role=role, task=task, command=command, env=env)
 
 

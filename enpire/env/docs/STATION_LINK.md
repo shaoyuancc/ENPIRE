@@ -63,13 +63,17 @@ go_home()
 
 # verify.py: your verdict, from cameras and robot state. The episode ends here
 import json
-lifted = bool(get_robot_state().right_ee_pos[2] > 0.2)
+hand = get_robot_state().arms["right"]
+lifted = bool(hand.ee_pos[2] > 0.35 and 0.05 < hand.gripper_pos < 0.95)  # High, with something between the jaws
 print(json.dumps(verify_episode(success=lifted, score=float(lifted))))
 ```
 
 - A start that the robot cannot reach by itself is not possible: as on a real robot,
   nothing but the robot changes the scene.
 - `result.json` has your verdict, and that of the station under `details.station`.
+- Check that your verdict is a failure when `main.py` does nothing.
+- If `reset.py` raises an error or ends with another exit code than 0, `main.py` and
+  `verify.py` do not run, and the episode is a failure.
 - Your verdict is also the reward of `learn_skill`. For a reward within an episode,
   give `learn_skill` a `reward` function (see below). Then one episode can hold many
   tries: let the script bring things back between them.
@@ -81,8 +85,11 @@ All of [`SKILL_LIBRARY.md`](SKILL_LIBRARY.md), and the published skills, example
 `cap/saved_scripts/`, with these differences:
 
 - The world frame is that of the station: z up, table top at 0. Images, poses and
-  `get_camera_extrinsics` are in it. Joint numbers and arm lengths in the examples
-  are those of the published robot; ask `get_robot_state` and `get_task_info`.
+  `get_camera_extrinsics` are in it.
+- Joint numbers, arm lengths, positions and heights in the skills, their constants and
+  the examples are those of the published robot, whose table top is at 0.75 m.
+  Ask `get_robot_state` and `get_task_info`, and pass your own values: for example
+  `go_birdeye` and `lift_grasped_object` take `left_home_xyz` and `right_home_xyz`.
 - `top` is the first fixed camera, `left` and `right` those on the arms. The
   station's own camera names work too.
 - The functions need two arms called `left` and `right` with parallel jaws, as
@@ -142,6 +149,16 @@ uv run enpire rl score --data-dir $RL_DATA_PATH/online --window 50
 - The learner waits for `rl collect` to say where the episodes are (port 1986),
   and the actor waits for the first weights. `rl collect` ends the exchange when
   its episodes are played; the learner goes on with what it has.
+- To train in two places at once, give each its own ports. The defaults are 1986, 1987,
+  1988 and 8965. With the default, `learn_skill` asks whichever actor holds 8965:
+
+  | Program | Own ports, for example |
+  |---|---|
+  | `rl collect` | `--handshake tcp://127.0.0.1:2986` |
+  | `rl learner`, `rl actor` | `PLD_FORGE_HANDSHAKE_PORT=2986` in the environment, and `--override agentlace_port_number=2987 --override agentlace_broadcast_port=2988` |
+  | `rl actor` | also `--override env.remote_port=9965` |
+  | `learn_skill` | `"rl_port": 9965` in its params |
+- `rl actor` and `rl learner` use the learner's code of the checkout that you call them in.
 - Actor, learner and planner share one graphics card. The shares are in
   `enpire/policy/pld/runtime/configs/experiment/station_delta_eef.yaml`; change
   anything there with `--override`.

@@ -29,6 +29,7 @@ from enpire.env.forge.robot.station.model import SIDES
 # same limits at the jaws, for any gripper.
 _JAW_M_PER_RAD = 0.096 / 6.57
 _CHUNK_S = 1.0  # Longest motion in one call to the station
+_JAW_STEPS = 2  # The same while jaws are on their way, because their command follows what they feel
 _STILL_RAD_S = 0.01
 
 
@@ -149,6 +150,8 @@ class StationEnv:
         }
         self._idle = environment.home()  # What the parts that nothing here moves are told
         self._command = {side: self._idle[self._places[side]] for side in SIDES}
+        self._closing: dict[str, dict[str, Any]] = {}  # Jaws on their way, see set_gripper
+        self._since_frame = 0  # Control steps since the last frame of the videos
         self._squeeze = {side: max(0.0, -float(about["action"][self._places[side][-1]]["low"])) for side in SIDES}
         self._limits = {
             side: tuple(
@@ -204,8 +207,11 @@ class StationEnv:
 
         A practice task has a verdict of its own: ``verify.py`` gives success, and perhaps a
         score from 0 to 1 and details. It takes the place of that of the station, which is
-        kept under ``station``.
+        kept under ``station``. The verdict on the station's own task is always that of the station.
         """
+        if success is not None and self.environment.task:
+            print("[station] The verdict on this task is that of the station. For your own, make a practice task.")
+            success = None
         result = self.environment.verify()
         self.outcome = {
             "success": result.success,
@@ -264,22 +270,62 @@ class StationEnv:
         return rows
 
     def _run(self, commands: dict[str, np.ndarray]) -> None:
-        """Send commands step by step. Arms that are not named keep theirs."""
+        """Send commands step by step. Arms that are not named keep theirs, and so do jaws whose command stays the same.
+
+        Jaws that set_gripper left on their way go on, whatever the arms do meanwhile.
+        """
         steps = len(next(iter(commands.values())))
         full = {side: commands.get(side, np.repeat(self._command[side][None], steps, 0)) for side in SIDES}
-        actions, chunk = self._actions(full), max(1, round(_CHUNK_S / self.dt))
+        keep = [side for side in SIDES if np.allclose(full[side][:, -1], self._command[side][-1], rtol=0, atol=1e-9)]
+        self._closing = {side: way for side, way in self._closing.items() if side in keep}
         every = self._frame_every() if self._recorder is not None and self.environment.has_cameras else None
+        start = 0
         with self._lock:
-            for start in range(0, steps, chunk):
+            while start < steps:
                 if self.environment.done:
                     raise RuntimeError("The episode is over")
-                part = actions[start : start + chunk]
-                observation = self.environment.run(part, every=every).observation
+                chunk = _JAW_STEPS if self._closing else max(1, round(_CHUNK_S / self.dt))
+                part = {side: full[side][start : start + chunk].copy() for side in SIDES}
+                for side in keep:
+                    part[side][:, -1] = self._jaw_commands(side, len(part[side]))
+                count = len(part["left"])
+                self._since_frame += count
+                frames = every and (every if count >= every else count if self._since_frame >= every else None)
+                observation = self.environment.run(self._actions(part), every=frames).observation
                 self._images = None
-                if every:
+                if frames:
+                    self._since_frame = 0
                     self._push_frames(observation.pop("frames", None))
                 for side in SIDES:
-                    self._command[side] = full[side][min(start + chunk, steps) - 1].copy()
+                    self._command[side] = part[side][-1].copy()
+                    if side in self._closing:
+                        self._follow_jaws(side, count)
+                start += count
+
+    def _jaw_commands(self, side: str, count: int) -> np.ndarray:
+        """The next commands of jaws that keep their target: towards it, no faster and no harder than asked."""
+        command, way = self._command[side][-1], self._closing.get(side)
+        if way is None:
+            return np.full(count, command)
+        rows = []
+        for _ in range(count):
+            command += np.clip(way["target"] - command, -way["step"], way["step"])
+            if way["squeezes"]:
+                command = max(command, way["jaws"] - max(way["ahead"], way["step"]))
+            rows.append(command)
+        return np.array(rows)
+
+    def _follow_jaws(self, side: str, count: int) -> None:
+        """After some steps: whether the jaws have arrived, or something has stopped them."""
+        way, jaws = self._closing[side], self._opening(side)
+        passed = count * self.dt
+        way["still"] = way["still"] + passed if abs(jaws - way["jaws"]) < passed * min(0.005, 0.2 * way["step"] / self.dt) else 0.0
+        way["jaws"] = jaws
+        way["stalled"] = way["still"] >= 0.2
+        if way["stalled"] and way["squeezes"]:  # Take up the full grip that was asked for
+            self._command[side][-1] = max(way["target"], jaws - way["ahead"])
+        if way["stalled"] or abs(jaws - max(way["target"], 0.0)) <= 0.02 * self._grippers[side]["max_opening"]:
+            del self._closing[side]
 
     def hold(self, seconds: float) -> None:
         """Let time pass with the last command."""
@@ -395,7 +441,8 @@ class StationEnv:
 
         pos goes from 0 (closed) to 1 (open). An action below 0 squeezes harder
         where the robot can, so a force limit becomes a limit on how far the
-        command may be ahead of the jaws.
+        command may be ahead of the jaws. If the timeout is over first, the jaws go on
+        to pos while other commands run, as on the published robot.
         """
         if side not in SIDES:
             return {"success": False, "reason": f"invalid side: {side}"}
@@ -411,28 +458,21 @@ class StationEnv:
             speed = min(speed, abs(float(vel_limit)) * _JAW_M_PER_RAD)
         if pos <= 0.01:
             target = -self._squeeze[side]
-        jaws, step = self._opening(side), speed * self.dt
-        # Start from where the jaws are, also if they already hold something
-        command = min(self._command[side][-1], jaws) if target < jaws else max(self._command[side][-1], jaws)
-        still = waited = 0.0
-        stalled, chunk = False, 2
-        while abs(jaws - max(target, 0.0)) > 0.02 * gripper["max_opening"] and waited < max(self.dt, float(timeout)):
-            rows = np.repeat(self._command[side][None], chunk, 0)
-            for i in range(chunk):
-                command += np.clip(target - command, -step, step)
-                if target < jaws and self._squeeze[side]:
-                    command = max(command, jaws - max(ahead, step))
-                rows[i, -1] = command
-            self._run({side: rows})
-            before, jaws = jaws, self._opening(side)
-            waited += chunk * self.dt
-            still = still + chunk * self.dt if abs(jaws - before) < chunk * self.dt * min(0.005, 0.2 * speed) else 0.0
-            if still >= 0.2:
-                stalled = True
-                break
-        if stalled and target < jaws and self._squeeze[side]:  # Take up the full grip that was asked for
-            self._command[side][-1] = max(target, jaws - ahead)
-            self.hold(0.1)
+        with self._lock:
+            jaws = self._opening(side)
+            # Start from where the jaws are, also if they already hold something
+            self._command[side][-1] = min(self._command[side][-1], jaws) if target < jaws else max(self._command[side][-1], jaws)
+            way = {"target": target, "step": speed * self.dt, "ahead": ahead, "jaws": jaws, "still": 0.0, "stalled": False}
+            way["squeezes"] = bool(target < jaws and self._squeeze[side])
+            self._closing.pop(side, None)
+            if abs(jaws - max(target, 0.0)) > 0.02 * gripper["max_opening"]:
+                self._closing[side] = way
+            until = self.time + max(self.dt, float(timeout)) - 1e-6
+            while self._closing.get(side) is way and self.time < until:
+                self.hold(_JAW_STEPS * self.dt)
+            stalled = way["stalled"]
+            if stalled and way["squeezes"]:
+                self.hold(0.1)
         self._moved()
         jaws = self._opening(side)
         return {

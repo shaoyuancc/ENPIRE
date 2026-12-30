@@ -79,3 +79,9 @@ def test_station_shares_one_card_and_chooses_the_hand(monkeypatch) -> None:
     assert not any(part.startswith("env.control_mode") for part in right.command)
     for launch in (left, right):
         assert (launch.env["CUDA_VISIBLE_DEVICES"], launch.env["WANDB_MODE"]) == ("0", "offline")
+
+
+def test_station_learner_is_that_of_the_checkout_after_what_the_caller_put_first(monkeypatch) -> None:
+    monkeypatch.setenv("PYTHONPATH", "/mine")
+    first, *own = build_pld_launch("learner", "station_left").env["PYTHONPATH"].split(":")
+    assert first == "/mine" and [path.rsplit("/", 1)[-1] for path in own] == ["src", "serl_launcher", "agentlace"]

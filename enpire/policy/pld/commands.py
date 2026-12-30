@@ -43,7 +43,7 @@ def _collect(args: argparse.Namespace) -> int:
 
     data = args.data_dir.expanduser().resolve()
     launches = [
-        build_cap_launch(args.task, output=args.output or data.parent / "logs", seed=seed, overrides=args.override)
+        build_cap_launch(args.task, output=args.output or data.with_name(f"{data.name}_logs"), seed=seed, overrides=args.override)
         for seed in args.seeds
     ]
     if args.dry_run:
@@ -91,7 +91,7 @@ def add_rl_parser(commands: argparse._SubParsersAction) -> None:
     collect.add_argument("task", choices=tuple(task.name for task in list_tasks() if task.station_link))
     collect.add_argument("--data-dir", type=Path, required=True, help="Where learn_skill writes its episodes")
     collect.add_argument("--seeds", type=read_seeds, default=[0], help="51 or 51-60")
-    collect.add_argument("--output", type=Path, help="Logs of the episodes. Default: logs beside the data")
+    collect.add_argument("--output", type=Path, help="Logs of the episodes. Default: <data-dir>_logs")
     collect.add_argument("--handshake", default="tcp://127.0.0.1:1986")
     collect.add_argument("--override", action="append", default=[])
     collect.add_argument("--dry-run", action="store_true")

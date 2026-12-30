@@ -55,7 +55,7 @@ def station_tasks() -> tuple[TaskDefinition, ...]:
         from station_link import Station
 
         offered = Station().tasks()
-    except (ImportError, OSError) as exc:
+    except (ImportError, OSError, RuntimeError) as exc:  # RuntimeError: StationError
         print(f"The station does not answer, so its tasks are not listed: {exc}", file=sys.stderr)
         return ()
 

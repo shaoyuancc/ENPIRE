@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def _run(args: argparse.Namespace) -> int:
     on_link = next(task.station_link for task in list_tasks() if task.name == args.task)
     if not on_link and not (args.station and args.prompt):
         raise SystemExit("A YAM task needs --station and --prompt")
-    output, failed = args.output, 0
+    output, failed, since = args.output, 0, time.time()
     if on_link and output is None:
         output = FORGE_ROOT / "logs" / f"{args.task}_{datetime.now():%Y%m%dT%H%M%S}"
     for seed in args.seeds if on_link else [0]:
@@ -54,20 +55,23 @@ def _run(args: argparse.Namespace) -> int:
             raise SystemExit("Refusing to move hardware without --confirm-motion")
         failed += launch.run() != 0
     if on_link and not args.dry_run:
-        _summary(output, args.seeds)
+        _summary(output, args.seeds, since)
     return int(failed > 0)
 
 
-def _summary(output: Path, seeds: list[int]) -> None:
-    """What the station counts: success, over what all episodes handled together, throughput and damage."""
+def _summary(output: Path, seeds: list[int], since: float = 0.0) -> None:
+    """What the station counts: success, over what all episodes handled together, throughput and damage.
+
+    A result from before ``since`` is that of an earlier command with the same output folder.
+    """
     rows, early = {}, 0
     for seed in seeds:
         file = output / f"run_{seed:04d}" / "result.json"
-        if file.is_file():
+        if file.is_file() and file.stat().st_mtime >= since:
             result = json.loads(file.read_text())
             counted = result.get("details") or {}
             tries = counted.get("tries", 1)
-            early += str(counted.get("ended", "")).startswith("ended by the program")
+            early += str(counted.get("station", counted).get("ended", "")).startswith("ended by the program")
             rows[seed] = (
                 counted.get("successes", float(result["score"]) * tries),
                 tries,
@@ -82,9 +86,11 @@ def _summary(output: Path, seeds: list[int]) -> None:
             words += f", {sum(values) / len(values):.2f} {unit}" if values else ""
         return words
 
-    print("\n".join(line(f"seed {seed}", [row]) for seed, row in rows.items()))
     if rows:
+        print("\n".join(line(f"seed {seed}", [row]) for seed, row in rows.items()))
         print(line(f"all {len(rows)} of {len(seeds)} episodes", list(rows.values())) + f" ({output})")
+    if missing := [str(seed) for seed in seeds if seed not in rows]:
+        print(f"no result for seed {', '.join(missing)}: see the errors above")
     if early:
         print(f"{early} ended before the time was over, so what they left undone is not counted. --play-out counts it.")
 

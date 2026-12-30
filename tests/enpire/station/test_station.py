@@ -155,6 +155,75 @@ def test_gripper_closes_on_an_object_and_keeps_its_grip(env, link) -> None:
     assert env.set_gripper("right", 1.0)["settled"]
 
 
+def test_slow_jaws_go_on_after_the_timeout(env) -> None:
+    result = env.set_gripper("left", 0.0, timeout=0.2, vel_limit=2.0)
+    assert not result["settled"] and result["final_gripper_pos"] > 0.4
+    goal = np.array(fake.HOME) + 0.2
+    env.move_joint_keypoints("right", [0.0, 1.0], np.stack([fake.HOME, goal]))  # Also while an arm moves
+    env.hold(2.0)
+    assert env.get_observations("left")["gripper_pos"][0] < 0.03
+    env.set_gripper("left", 1.0, timeout=0.1, vel_limit=2.0)
+    env.go_home(open_grippers=False)
+    env.set_gripper("left", 0.5)  # A new command takes the place of the old one
+    env.hold(1.0)
+    assert env.get_observations("left")["gripper_pos"][0] == pytest.approx(0.5, abs=0.03)
+
+
+def test_heights_of_grasps_can_still_be_set(env, monkeypatch) -> None:
+    from enpire.env.forge.cap.agent.tools import grasp_2d, grasp_anygrasp
+    from enpire.env.forge.cap.env.station.skills import set_constants
+
+    set_constants(env)
+    lowest = grasp_2d._TWO_D_GRASP_PLANNER_Z_M
+    monkeypatch.setattr(grasp_2d, "_TWO_D_GRASP_Z_OFFSET_M", 0.05)
+    monkeypatch.setenv("ANYGRASP_MIN_PLANNER_Z_M", "0.2")
+    set_constants(env)
+    assert grasp_2d._TWO_D_GRASP_PLANNER_Z_M == pytest.approx(lowest + 0.05) and grasp_anygrasp.ANYGRASP_MIN_PLANNER_Z_M == 0.2
+
+
+def _play(env, folder, tmp_path, **scripts: str) -> str | None:
+    """Run reset.py, main.py and verify.py as run_script.py does. Returns the error."""
+    from enpire.env.forge.cap.agent.script_backends import StationBackend
+
+    for name in ("reset", "main", "verify"):
+        (folder / f"{name}.py").write_text(scripts.get(name, ""))
+    backend, error = StationBackend(env, None), None
+    backend._log_dir = tmp_path
+    try:
+        with backend.exec_context({}, folder / "main.py"):
+            exec(compile((folder / "main.py").read_text(), str(folder / "main.py"), "exec"), {"env": env})
+    except Exception as exc:
+        error = str(exc)
+    backend.post_exec(error, {})
+    return error
+
+
+VERDICT = "import json, sys, time\ntime.sleep(1)\nprint(json.dumps(verify_episode(success=True)))\nsys.exit(1)"
+
+
+def test_reset_and_verify_use_the_clock_of_the_station_and_may_exit(env, tmp_path) -> None:
+    assert _play(env, tmp_path, tmp_path, reset="import sys, time\ntime.sleep(2)\nsys.exit(0)", verify=VERDICT) is None
+    assert env.outcome["success"] and env.time == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("reset", ["raise ValueError('no')", "import sys\nsys.exit(3)"])
+def test_a_failed_reset_is_never_a_success(env, tmp_path, reset) -> None:
+    assert _play(env, tmp_path, tmp_path, reset=reset, verify=VERDICT)
+    assert env.outcome["success"] is False and env.outcome["score"] == 0.0
+
+
+def test_a_script_may_go_on_until_the_time_is_over(env, tmp_path) -> None:
+    assert _play(env, tmp_path, tmp_path, main="import time\nwhile True:\n    time.sleep(0.5)", verify="") is None
+    assert env.outcome is not None  # Also without a call of verify_episode
+
+
+def test_the_verdict_on_the_task_of_the_station_is_its_own(link) -> None:
+    from enpire.env.forge.cap.env.station.env import StationEnv
+
+    env = StationEnv(StationEnvironment("first_task"), seed=3)
+    assert env.verify(success=True)["success"] is False
+
+
 def test_cameras_have_the_names_of_the_tools(env) -> None:
     assert env._profile.camera_names == ("top", "left", "right")
     np.testing.assert_array_equal(env.render_rgb("top"), env.render_rgb("head"))
@@ -246,6 +315,14 @@ def test_tasks_come_from_the_station_and_run_their_own_script_if_there_is_one(li
     assert (first.name, first.script) == ("first_task", "cap/saved_scripts/station_task/main.py")
     assert (second.name, second.script) == ("second_task", "cap/saved_scripts/second_task/main.py")
     assert second.description == "The words of second_task."
+    monkeypatch.setattr(link, "tasks", lambda self: (_ for _ in ()).throw(fake.StationError("busy")))
+    assert launcher.station_tasks() == ()  # The other commands work without an answer too
+
+
+def test_a_station_task_runs_with_its_seed_and_length(link, monkeypatch, tmp_path) -> None:
+    from enpire.policy.cap import launcher
+
+    monkeypatch.setenv("STATION_SOCKET", str(tmp_path / "socket"))
     launch = launcher.build_cap_launch("first_task", seed=4, seconds=20)
     assert (launch.env["STATION_TASK"], launch.env["STATION_SECONDS"]) == ("first_task", "20")
 
@@ -265,6 +342,7 @@ def test_a_practice_task_has_its_own_verdict_in_the_scene_of_the_station(link, m
     launch = launcher.build_cap_launch("insert", seed=2, play_out=True)
     assert "STATION_TASK" not in launch.env and launch.env["STATION_PLAY_OUT"] == "1"
 
+    monkeypatch.delenv("STATION_TASK")
     env, heard = StationEnv(StationEnvironment(), seed=3), []
     env.at_end.append(heard.append)
     outcome = env.verify(success=True, height=0.2)
@@ -282,5 +360,8 @@ def test_the_summary_counts_over_all_episodes_together(tmp_path, capsys) -> None
         details = {"successes": successes, "tries": tries, "throughput": throughput, "damaged": 1}
         (folder / "result.json").write_text(json.dumps({"score": successes / tries, "details": details}))
     _summary(tmp_path, [1, 2, 3])
-    last = capsys.readouterr().out.splitlines()[-1]
-    assert last.startswith("all 2 of 3 episodes: success 22.5%, 2.00 per minute, 1.00 damaged")
+    *_, everything, missing = capsys.readouterr().out.splitlines()
+    assert everything.startswith("all 2 of 3 episodes: success 22.5%, 2.00 per minute, 1.00 damaged")
+    assert missing.startswith("no result for seed 3")
+    _summary(tmp_path, [1, 2], since=time.time() + 1)  # Results of an earlier command
+    assert capsys.readouterr().out.startswith("no result for seed 1, 2")

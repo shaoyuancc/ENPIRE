@@ -303,6 +303,7 @@ class StationBackend(ScriptRunnerBackend):
         self._env = env
         self._cfg = cfg
         self._script_path: Path | None = None
+        self._reset_failed = False
 
     def vis_cameras(self, env: Any) -> list[str]:
         return list(env._profile.camera_names) if env.environment.has_cameras else []
@@ -331,7 +332,13 @@ class StationBackend(ScriptRunnerBackend):
         if path is None or not path.is_file():
             print(json.dumps(call()))
             return
-        exec(compile(path.read_text(), str(path), "exec"), {**namespace, function: call})  # noqa: S102
+        with self._clock(path.parent):
+            exec(compile(path.read_text(), str(path), "exec"), {**namespace, function: call})  # noqa: S102
+
+    def _clock(self, folder: Path) -> Any:
+        from enpire.env.forge.cap.env.station.clock import station_clock
+
+        return station_clock(self._env, folder, Path(__file__).resolve().parents[1] / "saved_scripts")
 
     def _save_images(self, moment: str) -> None:
         import cv2
@@ -345,19 +352,25 @@ class StationBackend(ScriptRunnerBackend):
 
     @contextmanager
     def exec_context(self, namespace: dict, script_path: Path) -> Iterator[None]:
-        from enpire.env.forge.cap.env.station.clock import station_clock
-
-        self._script_path = script_path
-        self._run_beside("reset.py", namespace, "reset_episode", self._env.describe)
+        self._script_path, self._reset_failed = script_path, True
+        try:
+            self._run_beside("reset.py", namespace, "reset_episode", self._env.describe)
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                raise RuntimeError(f"reset.py ended with {exc.code!r}") from exc
+        self._reset_failed = False
         self._save_images("start")
         self._env.after_motion = lambda count: self._save_images(f"step_{count:04d}")
-        saved_scripts = Path(__file__).resolve().parents[1] / "saved_scripts"
-        with station_clock(self._env, script_path.parent, saved_scripts):
+        with self._clock(script_path.parent):
             try:
                 yield
             except SystemExit as exc:  # A script may end itself; the episode still gets its verdict
                 if exc.code not in (None, 0):
                     raise RuntimeError(f"the script ended with {exc.code!r}") from exc
+            except Exception as exc:
+                if not self._env.environment.done:
+                    raise
+                print(f"[station] The time of the episode is over: {exc}")
 
     def post_exec(self, exec_error: str | None, namespace: dict) -> None:
         self._env.environment.error = exec_error.strip().splitlines()[-1] if exec_error else None
@@ -366,7 +379,16 @@ class StationBackend(ScriptRunnerBackend):
             self._save_images("end")
         except RuntimeError:
             pass  # The time was over before the script ended
-        self._run_beside("verify.py", namespace, "verify_episode", self._env.verify)
+        if self._reset_failed:  # Nothing was played, so there is nothing to judge
+            print(json.dumps(self._env.verify(success=False)))
+            return
+        try:
+            self._run_beside("verify.py", namespace, "verify_episode", self._env.verify)
+        except SystemExit:
+            pass  # As in the published template. The verdict is what it gave to verify_episode
+        if self._env.outcome is None:
+            print("[station] verify.py did not call verify_episode, so the verdict is that of the station.")
+            print(json.dumps(self._env.verify()))
 
 
 class StudyBackend(ScriptRunnerBackend):
